@@ -1,0 +1,76 @@
+---
+title: "eda"
+output: html_document
+---
+
+```{r}
+library(tidyverse)
+```
+
+```{r}
+amazon <- read.csv("amazon-purchases.csv")
+head(amazon)
+
+survey_data <- read.csv("survey_train_test.csv")
+train <- survey_data[!survey_data$test,]
+test <- survey_data[survey_data$test,]
+head(test)
+head(train)
+
+fields <- read.csv("fields.csv")
+sample_sol <- read.csv("sample_sol.csv")
+
+head(fields)
+```
+
+```{r}
+# change date format
+amazon$Order.Date <- as.Date(amazon$Order.Date)
+```
+
+
+```{r}
+# group by for amazon by survey id
+# change the aggregations for more/less specific things
+amazon_grouped <- amazon %>%
+  group_by(Survey.ResponseID) %>%
+  summarize(
+    date_range = max(Order.Date) - min(Order.Date),
+    med_price = median(Purchase.Price.Per.Unit),
+    mean_price = mean(Purchase.Price.Per.Unit),
+    range_price = max(Purchase.Price.Per.Unit) - min(Purchase.Price.Per.Unit),
+    total_quantity = sum(Quantity),
+    times_ordered = n(),
+    unique_cat = length(unique(Category)),
+    avg_days = date_range / times_ordered
+  )
+
+head(amazon_grouped)
+```
+
+```{r}
+# join grouped amazon w survey data
+survey_data <- survey_data[c('Survey.ResponseID', 'Q.demos.gender', 'Q.demos.state', 'Q.amazon.use.hh.size.num', 'test')]
+full_df <- inner_join(amazon_grouped, survey_data, by = "Survey.ResponseID")
+head(full_df)
+full_df_train <- full_df[!full_df$test,]
+full_df_test <- full_df[full_df$test,]
+head(full_df_train)
+head(full_df_test)
+```
+
+Across the four different household sizes, the number of unique categories ordered from are skewed right. The median number of unique categories purchased by household sizes 1 and 3 are less than the median number of unique categories purchased by household sizes 2 and 4, with household size 2 having the most number of high outliers.
+
+```{r}
+# number of unique categories by household size
+ggplot(full_df_train, mapping = aes(x = unique_cat, y = as.factor(Q.amazon.use.hh.size.num), fill = as.factor(Q.amazon.use.hh.size.num))) + geom_violin() + geom_boxplot(width = 0.2, fill = 'white', color = 'black')+ labs(fill = "hh size")
+```
+
+The split between female and male is relatively the same across all household sizes. However, there are more household size 2, and there are the least number of household size 3, so household size 2 could be overrepresented, while household size 3 may be underrepresented.
+```{r}
+# hh size by gender
+ggplot(data = full_df_train, aes(as.factor(Q.amazon.use.hh.size.num), fill = Q.demos.gender)) + geom_bar()
+
+ggplot(data = full_df_train, aes(as.factor(Q.amazon.use.hh.size.num), fill = Q.demos.gender)) + geom_bar(position = 'fill')
+```
+
