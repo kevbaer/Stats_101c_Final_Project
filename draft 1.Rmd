@@ -1,0 +1,70 @@
+---
+title: "project draft 1"
+author: "Jasmine Tran"
+date: "2026-11-19"
+output: html_document
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+```
+
+```{r}
+
+
+library(tidyverse)
+library(lubridate)
+library(scales)
+
+# 1. Load & filter to the 5 complete calendar years (2018–2022)
+purchases <- read_csv("amazon-purchases.csv", show_col_types = FALSE) %>%
+  rename_with(~ tolower(gsub("[^a-zA-Z0-9]+", "_", .x))) %>%
+  mutate(order_date = as.Date(order_date)) %>%
+  filter(order_date >= as.Date("2018-01-01"), order_date <= as.Date("2022-12-31"))
+
+# 2. Graph 1: Monthly Purchase Volume (2018–2022)
+monthly_df <- purchases %>%
+  count(month = floor_date(order_date, "month"), name = "orders") %>%
+  mutate(holiday = if_else(month(month) %in% c(11, 12), "Nov–Dec Holiday", "Jan–Oct Regular"))
+
+ggplot(monthly_df, aes(month, orders, fill = holiday)) +
+  geom_col(width = 22) +
+  scale_fill_manual(values = c("Jan–Oct Regular" = "#2b5c8f", "Nov–Dec Holiday" = "#d95f02"), name = NULL) +
+  scale_x_date(date_breaks = "1 year", date_labels = "%Y") +
+  scale_y_continuous(labels = comma, expand = expansion(mult = c(0, 0.08))) +
+  labs(title = "Monthly Purchase Volume Across All Users (2018–2022)", x = NULL, y = "Items Ordered") +
+  theme_minimal(base_size = 11) +
+  theme(
+    plot.title = element_text(face = "bold", hjust = 0.5),
+    legend.position = "top",
+    panel.grid.minor = element_blank()
+  )
+
+
+# 3. Graph 2: Purchase Mix by Product Type (All Users)
+mix_df <- purchases %>%
+  mutate(
+    t = tolower(coalesce(title, "")),
+    group = case_when(
+      is.na(title) ~ "Missing Title",
+      str_detect(t, "gift card") ~ "Digital Gift Cards",
+      str_detect(t, "toilet paper|toothpaste|mouthwash|oil|coffee|tea|soap|detergent|paper towel|vitamin|snack") ~ "Pantry & Bath Staples",
+      str_detect(t, "bed|pillow|shaving|boxer|belt|shirt|pants|socks|furniture|dress|shoes|jacket|blanket|towel") ~ "Furniture & Apparel",
+      TRUE ~ "Electronics & Other"
+    )
+  ) %>%
+  count(group, name = "items") %>%
+  mutate(pct = items / sum(items) * 100)
+
+ggplot(mix_df, aes(items, reorder(group, items), fill = group)) +
+  geom_col(width = 0.6, show.legend = FALSE) +
+  geom_text(aes(label = sprintf("%.0f%%", pct)), hjust = -0.2, fontface = "bold") +
+  scale_x_continuous(expand = expansion(mult = c(0, 0.15))) +
+  labs(title = "Purchase Mix by Product Type", x = "Items Ordered", y = NULL) +
+  theme_minimal()
+
+```
+
+
+
+
