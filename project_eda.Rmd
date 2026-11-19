@@ -1,0 +1,46 @@
+---
+title: "Stats 101C Regression Project EDA"
+author: "Veninka Nikki Supara"
+date: "`r Sys.Date()`"
+output: pdf_document
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+```
+
+```{r}
+# load data
+amazon <- read.csv("amazon-purchases.csv")
+head(amazon)
+
+survey_data <- read.csv("survey_train_test.csv")
+test <- survey_data[!survey_data$test,]
+train <- survey_data[survey_data$test,]
+head(test)
+head(train)
+```
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
