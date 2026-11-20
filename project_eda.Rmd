@@ -1,0 +1,264 @@
+---
+title: "Stats 101C Regression Project EDA"
+author: "Kevin Baer, Jasmine Tran, Nikki Supara, and Lillian Wu"
+date: "`r Sys.Date()`"
+output: pdf_document
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(dev = "ragg_png")
+```
+
+
+```{r}
+#| output: false
+knitr::opts_chunk$set(dev = "ragg_png")
+
+```
+
+
+```{r}
+# load libraries
+library(tidyverse)
+library(tidyr)
+library(ggplot2)
+library(dplyr)
+library(lubridate)
+library(janitor)
+library(scales)
+library(ggridges)
+set_theme(theme_bw(base_size = 16, base_family = "Barlow"))
+```
+
+```{r}
+# load data
+amazon <- read.csv("amazon-purchases.csv")
+
+survey_data <- read.csv("survey_train_test.csv")
+test <- survey_data[survey_data$test,]
+train <- survey_data[!survey_data$test,]
+
+```
+
+
+
+```{r}
+# change date format
+amazon$Order.Date <- as.Date(amazon$Order.Date)
+```
+
+```{r}
+# group by for amazon by survey id
+# change the aggregations for more/less specific things
+amazon_grouped <- amazon %>%
+  group_by(Survey.ResponseID) %>%
+  summarize(
+    date_range = max(Order.Date) - min(Order.Date),
+    med_price = median(Purchase.Price.Per.Unit),
+    mean_price = mean(Purchase.Price.Per.Unit),
+    range_price = max(Purchase.Price.Per.Unit) - min(Purchase.Price.Per.Unit),
+    total_quantity = sum(Quantity),
+    times_ordered = n(),
+    unique_cat = length(unique(Category)),
+    avg_days = date_range / times_ordered
+  )
+
+head(amazon_grouped)
+```
+
+```{r}
+# join grouped amazon w survey data
+survey_data <- survey_data[c('Survey.ResponseID', 'Q.demos.gender', 
+                          'Q.demos.state', 'Q.amazon.use.hh.size.num', 'test')]
+full_df <- inner_join(amazon_grouped, survey_data, by = "Survey.ResponseID")
+head(full_df)
+full_df_train <- full_df[!full_df$test,]
+full_df_test <- full_df[full_df$test,]
+head(full_df_train)
+head(full_df_test)
+```
+
+Across the four different household sizes, the number of unique categories ordered from are skewed right. The median number of unique categories purchased by household sizes 1 and 3 are less than the median number of unique categories purchased by household sizes 2 and 4, with household size 2 having the most number of high outliers.
+
+{{< pagebreak >}}
+
+```{r}
+################# plot 1
+# number of unique categories by household size
+ggplot(full_df_train, mapping = aes(x = unique_cat, 
+                                    y = as.factor(Q.amazon.use.hh.size.num), 
+                                    fill = as.factor(Q.amazon.use.hh.size.num))) +
+  geom_violin() + 
+  geom_boxplot(width = 0.2,fill = 'white',color = 'black')+labs(fill = "hh size")
+```
+
+The split between female and male is relatively the same across all household sizes. However, there are more household size 2, and there are the least number of household size 3, so household size 2 could be overrepresented, while household size 3 may be underrepresented.
+
+
+{{< pagebreak >}}
+
+```{r}
+################# plot 2
+# hh size by gender
+ggplot(data = full_df_train, aes(as.factor(Q.amazon.use.hh.size.num), 
+                                 fill = Q.demos.gender)) + geom_bar()
+
+ggplot(data = full_df_train, aes(as.factor(Q.amazon.use.hh.size.num), 
+                                 fill = Q.demos.gender)) + 
+  geom_bar(position = 'fill')
+```
+
+{{< pagebreak >}}
+
+```{r}
+################# plot 3 
+# total amazon orders by household size
+
+user_spend <- amazon %>% group_by(Survey.ResponseID) %>% 
+  summarize(total_spend =sum(Purchase.Price.Per.Unit * Quantity, na.rm = TRUE), 
+            total_orders = n(), .groups = "drop")
+
+train_eda <- train %>% filter( !is.na(Q.amazon.use.hh.size.num)) %>% 
+  left_join(user_spend, by = "Survey.ResponseID")
+
+ggplot(train_eda, aes(x = factor(Q.amazon.use.hh.size.num), y = total_orders)) +
+  geom_boxplot(fill = "lightblue") +
+  coord_cartesian(ylim = quantile(train_eda$total_orders, c(0.05, 0.95), na.rm = TRUE)) +
+  labs(title = "Total Amazon Orders by Household Size", x = "Household Size (Target)", 
+       y = "Total Orders") 
+```
+Interestingly, the range of total orders made does not increase with household size. The averages remain around the same, but the IQR increases with household size, indicating more variability. Although the spread of order count increases, there is no indication of significant difference in total orders by household size. 
+
+{{< pagebreak >}}
+
+```{r}
+################# plot 4
+# target by usage and age
+
+ggplot(train_eda, aes(x = factor(Q.demos.income, 
+                                 levels = c("Less than $25,000", 
+                                            "$25,000 - $49,999", "$50,000 - $74,999",
+                                            "$75,000 - $99,999", "$100,000 - $149,999", 
+                                            "$150,000 or more")), y = total_spend, 
+                      fill = factor(Q.amazon.use.hh.size.num))) + 
+  stat_summary(fun = mean, geom = "bar", position = "dodge") +
+  scale_y_continuous(labels = scales::dollar_format()) +
+  labs(title = "Mean Total Spend by Income and Household Size", 
+       x = "Household Income", y = "Mean Total Spend", fill = "HH Size") + 
+  theme(axis.text.x = element_text(angle = 30, hjust = 1))
+```
+Plotting the average total spending by income, it mostly follows an expected trend in increase of spending with higher incomes. There is a strange trend in a household size of 1 where the spending decreases for the $150,000+ income bracket. This may be due to preference to shop in-stores for luxury brands that are not available through Amazon. 
+
+{{< pagebreak >}}
+
+```{r}
+
+# 1. Load & filter to the 5 complete calendar years (2018–2022)
+purchases <- read_csv("amazon-purchases.csv", show_col_types = FALSE) %>%
+  rename_with(~ tolower(gsub("[^a-zA-Z0-9]+", "_", .x))) %>%
+  mutate(order_date = as.Date(order_date)) %>%
+  filter(order_date >= as.Date("2018-01-01"), order_date <= as.Date("2022-12-31"))
+
+################# plot 5
+# Monthly Purchase Volume (2018–2022)
+monthly_df <- purchases %>%
+  count(month = floor_date(order_date, "month"), name = "orders") %>%
+  mutate(holiday = if_else(month(month) %in% c(11, 12), "Nov–Dec Holiday", "Jan–Oct Regular"))
+
+ggplot(monthly_df, aes(month, orders, fill = holiday)) +
+  geom_col(width = 22) +
+  scale_fill_manual(values = c("Jan–Oct Regular" = "#2b5c8f", 
+                               "Nov–Dec Holiday" = "#d95f02"), name = NULL) +
+  scale_x_date(date_breaks = "1 year", date_labels = "%Y") +
+  scale_y_continuous(labels = comma, expand = expansion(mult = c(0, 0.08))) +
+  labs(title = "Monthly Purchase Volume Across All Users (2018–2022)",
+       x = NULL, y = "Items Ordered") +
+  theme_minimal(base_size = 11) +
+  theme(
+    plot.title = element_text(face = "bold", hjust = 0.5),
+    legend.position = "top",
+    panel.grid.minor = element_blank()
+  )
+```
+This is important since it distinguishes multi-person homes buying gifts from one person homes.It also points out the spikes in items ordered during holiday season.
+
+
+{{< pagebreak >}}
+
+```{r}
+
+################# plot 6
+# Purchase Mix by Product Type (All Users)
+mix_df <- purchases %>%
+  mutate(
+    t = tolower(coalesce(title, "")),
+    group = case_when(
+      is.na(title) ~ "Missing Title",
+      str_detect(t, "gift card") ~ "Digital Gift Cards",
+      str_detect(t, "toilet paper|toothpaste|mouthwash|oil|coffee|tea|
+                 soap|detergent|paper towel|vitamin|snack") ~ 
+        "Pantry & Bath Staples",
+      str_detect(t, "bed|pillow|shaving|boxer|belt|shirt|pants|socks|
+                 furniture|dress|shoes|jacket|blanket|towel") ~ 
+        "Furniture & Apparel",
+      TRUE ~ "Electronics & Other"
+    )
+  ) %>%
+  count(group, name = "items") %>%
+  mutate(pct = items / sum(items) * 100)
+
+ggplot(mix_df, aes(items, reorder(group, items), fill = group)) +
+  geom_col(width = 0.6, show.legend = FALSE) +
+  geom_text(aes(label = sprintf("%.0f%%", pct)), hjust = -0.2, fontface = "bold") +
+  scale_x_continuous(expand = expansion(mult = c(0, 0.15))) +
+  labs(title = "Purchase Mix by Product Type", x = "Items Ordered", y = NULL) +
+  theme_minimal()
+
+```
+We can see if purchasing things like bulk items or furniture helps predict bigger families. From the graph, it is clear that the highest proportion of items purchased is the electronics and other category.
+
+{{< pagebreak >}}
+
+```{r}
+train_eda |> 
+  ggplot() +
+  aes(y = as_factor(Q.amazon.use.hh.size.num), x = total_orders,
+      fill = as.factor(Q.amazon.use.hh.size.num)) +
+  geom_density_ridges(rel_min_height = .05,
+                      scale = 0.95
+                      ) +
+  scale_x_continuous(limits = c(0, 1750), 
+                     expand = expansion(mult = c(0.02, 0.02))) + 
+  scale_fill_manual(values = c("#0188ac", "#940034",
+                              "#2db25f", "#5c4cfb")) +
+  scale_y_discrete(expand = expansion(add = c(0.2, .9))) + 
+  theme(legend.position = "none") +
+  labs(x = "Total Quantity",
+       y = "Household Size",
+       title = "Distribution of Households")
+```
+
+From this density estimate we can see that households with more members tend to buy more total quantity of objects. This suggests that the total quantity feature could be helpful in building our ML model. However, it also appears that the average order has quantity of one, so this suggests larger households order more.
+
+{{< pagebreak >}}
+
+```{r}
+amazon |> 
+  left_join(survey_data, 
+            by = join_by(Survey.ResponseID)) |> 
+  filter(!test) |> 
+  count(Shipping.Address.State, Q.amazon.use.hh.size.num) |> 
+  mutate(prop = n / sum(n), .by = Shipping.Address.State) |> 
+  ggplot() +
+  aes(x = as.factor(Q.amazon.use.hh.size.num), y = prop,
+      fill = as.factor(Q.amazon.use.hh.size.num)) +
+  geom_col() +
+  facet_wrap(~Shipping.Address.State, ncol = 5) +
+  theme(strip.background = element_rect(fill = "#ffc517")) +
+  scale_fill_manual(values = c("#0188ac", "#940034", "#2db25f", "#5c4cfb")) +
+  theme(legend.position = "none", panel.grid = element_blank()) +
+  scale_y_continuous(labels = label_percent()) +
+  labs(x = "Household Size", y = NULL)
+```
+
+We can see some pretty large differences in the state distributions of household sizes. Obviously some states have more purchasers than others, but New Jersey seems to have a lot of purchases by two-member families, while Delaware has a lot of single-member families. When used correctly, categorical variables can be helpful, although it'll be a challenge to use in a model with 53 different possible values (decent amount to one-hot encode successfully).
