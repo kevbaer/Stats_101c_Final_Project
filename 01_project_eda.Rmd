@@ -243,8 +243,18 @@ From this density estimate we can see that households with more members tend to 
 {{< pagebreak >}}
 
 ```{r}
+#| fig-width: 8
+#| fig-height: 12
+#| fig-dpi: 300
+#| message: false
+survey_data_complete <- survey_data |> 
+  select(
+    Survey.ResponseID, Q.demos.gender, Q.demos.state, 
+    Q.amazon.use.hh.size.num, test
+  )
+
 amazon |> 
-  left_join(survey_data, 
+  left_join(survey_data_complete, 
             by = join_by(Survey.ResponseID)) |> 
   filter(!test) |> 
   count(Shipping.Address.State, Q.amazon.use.hh.size.num) |> 
@@ -259,6 +269,7 @@ amazon |>
   theme(legend.position = "none", panel.grid = element_blank()) +
   scale_y_continuous(labels = label_percent()) +
   labs(x = "Household Size", y = NULL)
+
 ```
 
 We can see some pretty large differences in the state distributions of household sizes. Obviously some states have more purchasers than others, but New Jersey seems to have a lot of purchases by two-member families, while Delaware has a lot of single-member families. When used correctly, categorical variables can be helpful, although it'll be a challenge to use in a model with 53 different possible values (decent amount to one-hot encode successfully).
