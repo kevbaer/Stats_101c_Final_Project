@@ -15,9 +15,11 @@ category_counts <- amazon |>
     names_from = overall_category,
     values_from = overall_category,
     values_fn = length,
+    names_prefix = "cat_",
     values_fill = 0
   ) |>
-  select(-any_of("NA"))
+  select(-any_of("NA")) |>
+  clean_names()
 
 amazon_grouped <- amazon |>
   mutate(total_price = quantity * purchase_price_per_unit) |>
@@ -43,10 +45,19 @@ amazon_grouped <- amazon |>
     upper_quartile_total_price = quantile(total_price, .75),
     upper_decile_total_price = quantile(total_price, .9),
     max_total_price = max(total_price),
-    top_category_prop = ifelse(all(is.na(overall_category)), 0, max(table(overall_category)) / times_ordered),
+    top_category_prop = ifelse(
+      all(is.na(overall_category)),
+      0,
+      max(table(overall_category)) / times_ordered
+    ),
     .by = survey_response_id
-  ) |> 
-  left_join(category_counts, by = "survey_response_id")
+  ) |>
+  left_join(category_counts, by = "survey_response_id") |>
+  mutate(across(
+    starts_with("cat_"),
+    ~ .x / times_ordered,
+    .names = "{.col}_pct"
+  ))
 
 survey_data_complete <- survey_data |>
   select(
