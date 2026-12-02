@@ -1,7 +1,7 @@
 library(tidyverse)
 library(janitor)
 
-source("021_category_map.R")
+source("21_category_map.R")
 
 amazon <- read_csv("amazon-purchases.csv") |>
   clean_names() |>
@@ -17,7 +17,7 @@ category_counts <- amazon |>
     values_fn = length,
     values_fill = 0
   ) |>
-  select(-any_of("NA")) |> clean_names()
+  select(-any_of("NA"))
 
 amazon_grouped <- amazon |>
   mutate(total_price = quantity * purchase_price_per_unit) |>
