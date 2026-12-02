@@ -3,11 +3,11 @@ library(janitor)
 
 source("21_category_map.R")
 
-amazon <- read_csv("data/amazon-purchases.csv") |>
+amazon <- read_csv("amazon-purchases.csv") |>
   clean_names() |>
   left_join(category_map, by = join_by(category == item_type))
 
-survey_data <- read_csv("data/survey_train_test.csv")
+survey_data <- read_csv("survey_train_test.csv")
 
 category_counts <- amazon |>
   pivot_wider(
