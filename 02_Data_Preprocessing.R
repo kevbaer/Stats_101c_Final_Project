@@ -1,7 +1,7 @@
 library(tidyverse)
 library(janitor)
 
-source("21_category_map.R")
+source("021_category_map.R")
 
 amazon <- read_csv("amazon-purchases.csv") |>
   clean_names() |>
