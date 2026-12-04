@@ -1,0 +1,94 @@
+---
+title: "Submission Checkpoint"
+author: "Kevin Baer, Jasmine Tran, Nikki Supara, Lillian Wu"
+format: pdf
+editor: visual
+---
+
+## Boosted Tree Model
+
+-   The submission was entered on November 29th at 2pm.
+
+-   As of 8:49pm on December 3rd, the entry is currently 13th out of 53 submissions.
+
+### Description:
+
+This model was created using our full feature engineering pipeline, with dummy encoding of all nominal predictors. The boosted tree model uses the XGBoost engine, and was tuned using a grid search of 50 possible options with cross validation (10 folds, repeated 3 times, stratified on the outcome variable).
+
+| Model Indentifier | Type of Model | Engine | Variables in the Model | Hyperparameters |
+|----|----|----|----|----|
+| xgb | Boosted Tree | XGBoost | Full feature engineering pipeline (none removed) | tree_depth, learn_rate, loss_reduction, min_n, sample_size, trees, mtry |
+
+### Model interpretation:
+
+Skipping this for now!
+
+### Model Evaluation:
+
+Metrics were cross-validated MSE and RMSE and then we also had access to the public leaderboard RMSE.
+
++-------------------+---------------------+----------------------+-------------------------+--------------------------+
+| Model Indentifier | Cross-validated MSE | Cross-validated RMSE | Public Leaderboard RMSE | Private Leaderboard RMSE |
++===================+=====================+======================+=========================+==========================+
+| xgb               | 1.051               | 1.025                | 1.01                    | ?                        |
++-------------------+---------------------+----------------------+-------------------------+--------------------------+
+
+```{r}
+#| echo: false
+library(tidyverse)
+library(ggtext)
+
+knitr::opts_chunk$set(dev = "ragg_png")
+```
+
+```{r}
+#| echo: false
+#| fig-width: 10
+#| fig-height: 6
+#| fig-dpi: 300
+
+tbl <- tribble(
+  ~Model, ~CV_rmse,
+  "xgb", 1.025
+)
+
+labs <- c("Boosted Tree Model")
+scores <- tbl$CV_rmse |> round(digits = 3)
+
+tbl |> 
+  ggplot() +
+  aes(x = CV_rmse, y = Model) +
+  theme_bw(base_size = 16, base_family = "Barlow") +
+  geom_col(fill = "#940034") +
+  theme(
+    plot.title.position = "plot",
+    axis.text.y = element_blank(),
+    axis.ticks.y = element_blank()
+  ) +
+  geom_richtext(
+    aes(x = .01, label = labs),
+    family = "Barlow",
+    fontface = "bold",
+    label.color = NA,
+    fill = NA,
+    color = "#f8f9fa",
+    hjust = 0,
+    size = 5
+  ) +
+  geom_richtext(
+    aes(label = scores, x = CV_rmse - .07),
+    family = "Barlow",
+    fontface = "bold",
+    label.color = NA,
+    fill = NA,
+    color = "#f8f9fa",
+    hjust = 0,
+    size = 5
+  ) +
+  labs(
+    title = "Model Cross-Validated RMSE",
+    x = "RMSE (Smaller is Better)",
+    y = NULL
+    ) +
+  scale_x_continuous(expand = expansion(mult = c(0.01, 0.03)))
+```
