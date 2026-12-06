@@ -1,0 +1,175 @@
+---
+title: "Housing KNN"
+author: "Veninka Nikki Supara"
+date: "`r Sys.Date()`"
+output: pdf_document
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+```
+
+
+```{r}
+source("02_Data_Preprocessing.R")
+library(tidymodels)
+library(kknn)          
+library(tidyverse)
+library(pdp)
+```
+
+```{r}
+set.seed(11042004)
+mirai::daemons(8)
+
+train_folds <- vfold_cv(df_train, 
+                        strata = Q.amazon.use.hh.size.num, v = 5, repeats = 1)
+
+
+knn_rec <- recipe(Q.amazon.use.hh.size.num ~ ., data = df_train) |>
+  update_role(survey_response_id, new_role = "ID") |>
+  step_novel(all_nominal_predictors()) |> step_dummy(all_nominal_predictors()) |> 
+  step_zv(all_predictors()) |> step_impute_median(all_numeric_predictors()) |>
+  step_normalize(all_numeric_predictors())   
+
+
+knn_spec <- nearest_neighbor(neighbors = tune(), weight_func = "rectangular",   
+  dist_power  = 2) |> set_engine("kknn") |> set_mode("regression")
+
+knn_wf <- workflow() |> add_recipe(knn_rec) |> add_model(knn_spec)
+
+# hyperparam tuning
+
+knn_grid <- tibble(neighbors = c(3, 5, 7, 9, 11, 13, 15, 17, 19, 21,
+                                 25, 29, 33, 37, 41, 45, 51, 61, 71, 81))
+
+knn_res <- tune_grid(knn_wf,train_folds, metrics = yardstick::metric_set(yardstick::rmse, yardstick::mse), grid = knn_grid)
+
+mirai::daemons(0)
+
+cv_tbl <- collect_metrics(knn_res) |> filter(.metric == "rmse") |>
+  arrange(neighbors)
+
+min_row <- cv_tbl |> slice_min(mean, n = 1)
+threshold <- min_row$mean + min_row$std_err       
+
+best_k <- 41
+
+cat(sprintf("min RMSE k = %d (mean %.4f)\n", min_row$neighbors, min_row$mean))
+cat(sprintf("1-SE threshold = %.4f\n", threshold))
+cat(sprintf("Selected k (1-SE rule) = %d\n", best_k))
+
+p_scree <- ggplot(cv_tbl, aes(x = neighbors, y = mean)) +
+  geom_line(color = "darkblue") +
+  geom_point(size = 2) +
+  geom_errorbar(aes(ymin = mean - std_err, ymax = mean + std_err),
+                width = 0.6, alpha = 0.5) +
+  geom_hline(yintercept = threshold, linetype = "dashed", color = "red") +
+  geom_vline(xintercept = best_k, linetype = "dotted", color = "darkgreen") +
+  labs(
+    title    = "KNN scree plot (5-fold CV RMSE vs. k)",
+    subtitle = sprintf("Best k by 1-SE rule = %d | min RMSE at k = %d",
+                       best_k, min_row$neighbors),
+    x = "k (neighbors)",
+    y = "CV RMSE") + theme_minimal()
+
+print(p_scree)
+
+
+best_knn_wf <- finalize_workflow(knn_wf, tibble(neighbors = best_k)) |>
+  fit(df_train)
+
+best_knn_wf |> augment(df_test |> select(-Q.amazon.use.hh.size.num)) |>
+  mutate(.pred = pmin(pmax(round(.pred), 1), 10)) |>
+  select(Survey.ResponseID = survey_response_id, 
+         Q.amazon.use.hh.size.num = .pred) |> write_csv("sample_knn.csv")
+
+```
+
+K-nearest neighbors predicts household size by averaging the reported household size of the k most similar respondants in the training data. Categorical variables were tuned into 0/1 indicator columns, and every numerical predictors were standardized. Using 5-fold cross-validation stratified by housing size, the lowest CV RMSE 1.0719 was at k = 81. Following the one-standard-error rule, we chose k=41 with CV RMSE 1.0735. 
+
+Strengths: KNN is a nonparametric model that makes no assumptions about the form of the relationship, capturing nonlinear effects and interactions automatically. It also gives intuitive local explanations where a prediction is the average household size of similar shoppers.
+
+Weaknesses: With k=41, predictions are heavily pulled towards the mean. Across 50 sampled ICE curves, every prediction falls between about 2 and 3.6, so the model cannot identify large households, inflating RMSE. All predictors count equally in the distance, so many noisy or redundant columns dilute informative ones, similar to the curse of dimensionality. Standardizing does not fix heavily skewed counts, so extreme shoppers like respondent 3 end up isolated from everyone else. The prediction is quite slow since every new point must be compared with the whole training set.
+
+Improvements: Few predictors can be used to improve runtime and account for more informative variables. Some log or sqrt transformations can be applied to skewed purchase counts. Weights could also be used to account for variables with varying importance for prediction.
+
+
+# Model Interpretation
+
+```{r}
+library(DALEX)
+library(DALEXtra)
+
+
+X_train <- df_train |> select(-Q.amazon.use.hh.size.num)
+y_train <- df_train$Q.amazon.use.hh.size.num
+
+explainer <- explain_tidymodels(best_knn_wf, data = X_train, y = y_train, 
+                                label = "KNN (k = 41)", verbose = FALSE)
+
+# permutation importance
+set.seed(11042004)
+vip <- model_parts(explainer, loss_function = loss_root_mean_square,
+                   B = 5, N = 1000)          
+
+plot(vip, max_vars = 10, show_boxplots = FALSE)
+
+top_vars <- as_tibble(vip) |> 
+  filter(permutation == 0, !variable %in% 
+           c("_full_model_", "_baseline_", "survey_response_id")) |>
+  arrange(desc(dropout_loss)) |> slice_head(n = 4) |> pull(variable)
+
+top_num <- top_vars[sapply(X_train[top_vars], is.numeric)]
+top_cat <- setdiff(top_vars, top_num)
+
+# PDP 
+pdp_num <- model_profile(explainer, variables = top_num, N = 500)
+plot(pdp_num)                                  
+plot(pdp_num, geom = "profiles")               
+
+if (length(top_cat) > 0) {
+  pdp_cat <- model_profile(explainer, variables = top_cat, N = 500,
+                           variable_type = "categorical")
+  plot(pdp_cat)
+}
+
+
+# ICE
+ids <- sample(nrow(X_train), size = 50)
+cp_many <- predict_profile(explainer = explainer, 
+                           new_observation = X_train[ids, ], variables = top_num)
+plot(cp_many, variables = top_num) + ylim(1, 10)                                  
+
+preds <- predict(explainer, X_train)
+idx <- c(low  = which.min(preds), mid  = which.min(abs(preds - median(preds))),
+         high = which.max(preds))
+
+X_train[idx, c("survey_response_id", top_vars)]   
+preds[idx]
+
+cp_3 <- predict_profile(explainer = explainer, new_observation = X_train[idx, ],
+                        variables = top_num)
+
+plot(cp_3, variables = top_num, color = "_ids_") +
+  labs(title = "ICE profiles: low / median / high predicted household size")
+```
+
+The permutation importance pots shows that no single variable dominates. The RMSE after shuffling any of the top ten predictors falls between about 1.067 ad 1.071, so shuffling any one of them barely hurts the model. The predictions depends on my weak signals. State ranks first, but the partial dependence plot is essentially uniform across all states. The fifty state indicator columns most likely matter because they take up so much of the distance calculations, deciding which respondents count as neighbors over which state truly predicts household size. The most meaningful predictors are purchases in baby/maternity category and the toys/games/costumes category. Their PDPs are near zero where most respondents sit, and they rise steadily. The average prediction goes from about 2.4 to 3.1 as baby/maternity purchases reach about 100 items, which is 20% of orders. It also reaches about 2.8 as toy purchases reach about 350 items, matching our intuition that purchases for children is a strong sign of a larger household.
+
+The ICE plots show how the model explains individual predictions. Respondent 1 (Tennessee) and respondent 2 (Michigan) have identical values on all three plotted variables with differing predictions of about 1.85 vs 2.37. That gap comes entirely from other features, including state. Both are very sensitive to baby purchases. Raising respondent 1's baby/maternity share from about 1.85 to 3.0. Respondent 3 (New Jersey) is a heavy shopper with a predicted household size of about 3.55. Their curves are mostly flat, dipping slightly for baby purchases, since their neighbors are already set by their extreme overall activity. The non-parallel curves indicate that KNN captures some interactions implicitly where the same change in one feature has very different effects depending on where a respondent sits in the feature space All profiles are step-shaped as expected of KNN since predictions only change when a training point is counted or not counted within the 41-neighbor set.
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
