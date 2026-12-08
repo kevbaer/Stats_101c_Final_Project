@@ -1,0 +1,436 @@
+---
+title: "Predicting Household Size from Amazon Purchase History"
+subtitle: "Stats 101C Final Report"
+author: "Kevin Baer, Nikki Supara, Jasmine Tran, Lillian Wu"
+format: pdf
+toc: true
+execute:
+  echo: false
+---
+
+```{r}
+#| output: false
+knitr::opts_chunk$set(dev = "ragg_png")
+library(tidyverse)
+library(janitor)
+library(scales)
+library(ggridges)
+set_theme(theme_bw(base_size = 16, base_family = "Barlow"))
+```
+
+# 1. Introduction
+
+E-commerce platforms typically collect basic information at sign up,such as gender and state– leaving household size unknown, despite its usefulness for targeted advertising. Retailers often purchase third-party demographic information. Prior work shows purchase logs can reliably infer hidden demographics (Wang et al., 2016; Berke et al., 2024, 2025), while scanner studies link household size to buying patterns like pack-size variation (Aguiar & Hurst, 2007; Faber & Fally, 2017). Using the Open e-commerce 1.0 dataset ofAmazon shoppers (Berke et al., 2024), our project models household size from sign-up fields and purchase histories. 
+
+# 2. Data
+
+## 2.1 Preprocessing
+
+All variables other than gender and state were NA values in the test subset in the `survey_train_test` file and were therefore removed since they provide no useful information in predicting the test dataset. 
+
+The preprocessing of variables was primarily motivated by transformations of four existing variables in the `amazon-purchases` file, specifically `Order Date`, `Purchase Price Per Unit`, `Quantity`, and `Category.` There were too many unique and diverse responses in `Title` (and therefore `ASIN/ISBN (Product Code)`), so we decided to exclude those from the dataset. `Shipping Address` was 99% the same as the household state in the `survey_train_test`, so it was not significant enough to differentiate between these two metrics. As a result, household `state` was used. 
+
+All preprocessing of variables were grouped by `Survey ResponseID`. This preprocessing allowed us to get aggregations of metrics per person, which is then able to be joined with the `survey_train_test` file.
+
+`Order Date`: The number of days in between the most recent order date and the very first order date was calculated in order to see if the length of time of Amazon purchase history would be useful in determining household size.
+
+`Purchase Price Per Unit`: Median, mean, and range of this metric was calculated.
+
+`Quantity`: Total quantity, average quantity, max quantity for a single order, upper quartile quantity, and upper decile quantity was calculated to get the upper distribution of this metric.
+
+`Category`: Categories were placed into larger categories, reducing the unique number of categories from about 1872 to 26. This was because the different categories that a person orders from could be indicative of the spread of taste in different households. After this reduction, the number of unique categories and the proportion of orders from the top category were also calculated.
+
+`Total Price` was calculated by multiplying the `Quantity` ordered and the Purchase Price Per Unit. Summary statistics, quantiles, and deciles of `Total Price` were also calculated. 
+
+The total number of times that a person ordered was also calculated.
+
+The average number of days between orders was calculated by dividing the date range by the total number of times a person ordered. 
+
+Since KNN is based on Euclidean distances between respondents, every predicture must be numeric and on the same scale. `Gender` and `state` were converted to binary indicator columns with step_novel added so a level that first appears in the test data doesn’t cause an error. Predictors that never vary were removed, and missing numeric values were filled with the training median. Finally, every numeric predictor was z-score standardized so large-scale variables would not dominate the distance calculation.
+
+## 2.2 EDA
+
+```{r}
+amazon <- read_csv("amazon-purchases.csv") |> 
+  clean_names()
+
+amazon |> glimpse()
+```
+
+```{r}
+survey_data <- read_csv("survey_train_test.csv")
+
+survey_data |> glimpse()
+```
+
+```{r}
+# group by for amazon by survey id
+# change the aggregations for more/less specific things
+
+amazon_grouped <- amazon |> 
+  summarize(
+    date_range = max(order_date) - min(order_date),
+    med_price = median(purchase_price_per_unit),
+    mean_price = mean(purchase_price_per_unit),
+    range_price = max(purchase_price_per_unit) - min(purchase_price_per_unit),
+    total_quantity = sum(quantity),
+    times_ordered = n(),
+    unique_cat = length(unique(category)),
+    avg_days = date_range / times_ordered,
+    .by = survey_response_id
+  )
+
+glimpse(amazon_grouped)
+```
+
+```{r}
+survey_data_complete <- survey_data |> 
+  select(
+    Survey.ResponseID, Q.demos.gender, Q.demos.state, 
+    Q.amazon.use.hh.size.num, test
+    )
+
+grouped_with_survey <- amazon_grouped |> 
+  inner_join(survey_data_complete, 
+             by = join_by(survey_response_id == Survey.ResponseID))
+```
+
+```{r}
+df_train <- grouped_with_survey |> filter(!test)
+df_test <- grouped_with_survey |> filter(test)
+```
+
+{{< pagebreak >}}
+
+```{r}
+#| fig-width: 8
+#| fig-height: 6
+#| fig-dpi: 300
+ggplot(df_train) +
+  aes(x = unique_cat, 
+      y = as.factor(Q.amazon.use.hh.size.num), 
+      fill = as.factor(Q.amazon.use.hh.size.num)) + 
+  geom_violin() + 
+  geom_boxplot(width = 0.2, fill = 'white', color = 'black') + 
+  labs(fill = "hh size")
+```
+
+Across the four different household sizes, the number of unique categories ordered from are skewed right. The median number of unique categories purchased by household sizes 1 and 3 are less than the median number of unique categories purchased by household sizes 2 and 4, with household size 2 having the most number of high outliers.
+
+{{< pagebreak >}}
+
+```{r}
+#| fig-width: 8
+#| fig-height: 6
+#| fig-dpi: 300
+ggplot(df_train) +
+  aes(as.factor(Q.amazon.use.hh.size.num), fill = Q.demos.gender) + 
+    geom_bar()
+```
+
+The split between female and male is relatively the same across all household sizes. However, there are more household size 2, and there are the least number of household size 3, so household size 2 could be overrepresented, while household size 3 may be underrepresented.
+
+{{< pagebreak >}}
+
+```{r}
+#| fig-width: 8
+#| fig-height: 6
+#| fig-dpi: 300
+monthly_purchases <- amazon |> 
+  filter(order_date |> between(date("2018-01-01"), date("2022-12-31"))) |>
+  count(month = floor_date(order_date, "month"), name = "orders") |> 
+  mutate(holiday = if_else(month(month) %in% c(11, 12), 
+                           "Nov–Dec Holiday", "Jan–Oct Regular"))
+
+ggplot(monthly_purchases, aes(month, orders, fill = holiday)) +
+  geom_col(width = 22) +
+  scale_fill_manual(values = c("Jan–Oct Regular" = "#2b5c8f", 
+                               "Nov–Dec Holiday" = "#d95f02"), 
+                    name = NULL) +
+  scale_x_date(date_breaks = "1 year", date_labels = "%Y") +
+  scale_y_continuous(labels = label_comma(), 
+                     expand = expansion(mult = c(0, 0.08))) +
+  labs(title = "Monthly Purchase Volume Across All Users (2018–2022)", 
+       x = NULL, y = "Items Ordered") +
+  theme(
+    legend.position = "top",
+    panel.grid.minor = element_blank()
+  )
+```
+
+{{< pagebreak >}}
+
+```{r}
+#| fig-width: 8
+#| fig-height: 6
+#| fig-dpi: 300
+
+item_list_1 <- "toilet paper|toothpaste|mouthwash|oil|coffee|"
+item_list_2 <- "tea|soap|detergent|paper towel|vitamin|snack"
+item_list_3 <- "bed|pillow|shaving|boxer|belt|shirt|pants|socks|"
+item_list_4 <- "furniture|dress|shoes|jacket|blanket|towel"
+
+mix_df <- amazon |> 
+  mutate(
+    t = tolower(coalesce(title, "")),
+    group = case_when(
+      is.na(title) ~ "Missing Title",
+      str_detect(t, "gift card") ~ "Digital Gift Cards",
+      str_detect(t, str_c(item_list_1, item_list_2)) ~ "Pantry & Bath Staples",
+      str_detect(t, str_c(item_list_3, item_list_4)) ~ "Furniture & Apparel",
+      .default = "Electronics & Other"
+    )
+  ) |> 
+  count(group, name = "items") |> 
+  mutate(pct = items / sum(items) * 100)
+
+ggplot(mix_df, aes(items, reorder(group, items), fill = group)) +
+  geom_col(width = 0.6, show.legend = FALSE) +
+  geom_text(aes(label = sprintf("%.0f%%", pct)), 
+            hjust = -0.2, fontface = "bold") +
+  scale_x_continuous(expand = expansion(mult = c(0, 0.3)),
+                     labels = label_number(scale_cut = cut_short_scale())) + 
+  labs(title = "Purchase Mix by Product Type", x = "Items Ordered", y = NULL)
+```
+
+{{< pagebreak >}}
+
+```{r}
+user_spend <- amazon |> 
+  summarize(
+    total_spend = sum(purchase_price_per_unit * quantity, na.rm = TRUE),
+    total_orders = n(), 
+    .by = survey_response_id
+    )
+
+df_train |> 
+  left_join(user_spend, by = join_by(survey_response_id)) |> 
+  ggplot(aes(x = factor(Q.amazon.use.hh.size.num), y = total_orders)) +
+  geom_boxplot(fill = "lightblue") +
+  labs(
+    title = "Total Amazon Orders by Household Size", 
+    x = "Household Size (Target)", 
+    y = "Total Orders"
+  )
+```
+
+Interestingly, the range of total orders made does not increase with household size. The averages remain around the same, but the IQR increases with household size, indicating more variability. Although the spread of order count increases, there is no indication of significant difference in total orders by household size.
+
+{{< pagebreak >}}
+
+```{r}
+survey_data |> 
+  filter(!test) |> 
+  left_join(user_spend, by = 
+              join_by(Survey.ResponseID == survey_response_id)) |> 
+  ggplot() + 
+  aes(
+    x = factor(Q.demos.income, 
+               levels = c(
+                 "Less than $25,000", 
+                 "$25,000 - $49,999", 
+                 "$50,000 - $74,999", 
+                 "$75,000 - $99,999", 
+                 "$100,000 - $149,999", 
+                 "$150,000 or more")
+    ), 
+    y = total_spend, fill = factor(Q.amazon.use.hh.size.num)
+  ) +
+  stat_summary(fun = mean, geom = "bar", position = "dodge") +
+  scale_y_continuous(labels = label_dollar()) +
+  labs(
+    title = "Mean Total Spend by Income and Household Size", 
+    x = "Household Income", y = "Mean Total Spend", fill = "HH Size") + 
+  theme(axis.text.x = element_text(angle = 30, hjust = 1))
+```
+
+Plotting the average total spending by income, it mostly follows an expected trend in increase of spending with higher incomes. There is a strange trend in a household size of 1 where the spending decreases for the \$150,000+ income bracket. This may be due to preference to shop in-stores for luxury brands that are not available through Amazon.
+
+{{< pagebreak >}}
+
+```{r}
+#| message: false
+#| warning: false
+#| fig-width: 8
+#| fig-height: 6
+#| fig-dpi: 300
+df_train |> 
+  ggplot() +
+  aes(y = as_factor(Q.amazon.use.hh.size.num), x = total_quantity,
+      fill = as.factor(Q.amazon.use.hh.size.num)) +
+  geom_density_ridges(rel_min_height = .05,
+                      scale = 0.95
+                      ) +
+  scale_x_continuous(limits = c(0, 1750), 
+                     expand = expansion(mult = c(0.02, 0.02))) + 
+  scale_fill_manual(values = c("#0188ac", "#940034",
+                              "#2db25f", "#5c4cfb")) +
+  scale_y_discrete(expand = expansion(add = c(0.2, .9))) + 
+  theme(legend.position = "none") +
+  labs(x = "Total Quantity",
+       y = "Household Size",
+       title = "Distribution of Households")
+```
+
+From this density estimate we can see that households with more members tend to buy more total quantity of objects. This suggests that the total quantity feature could be helpful in building our ML model. However, it also appears that the average order has quantity of one, so this suggests larger households order more.
+
+{{< pagebreak >}}
+
+```{r}
+#| fig-width: 8
+#| fig-height: 12
+#| fig-dpi: 300
+#| message: false
+
+amazon |> 
+  left_join(survey_data_complete, 
+            by = join_by(survey_response_id == Survey.ResponseID)) |> 
+  filter(!test) |> 
+  count(shipping_address_state, Q.amazon.use.hh.size.num) |> 
+  mutate(prop = n / sum(n), .by = shipping_address_state) |> 
+  ggplot() +
+  aes(x = as.factor(Q.amazon.use.hh.size.num), y = prop,
+      fill = as.factor(Q.amazon.use.hh.size.num)) +
+  geom_col() +
+  facet_wrap(~shipping_address_state, ncol = 5) +
+  theme(strip.background = element_rect(fill = "#ffc517")) +
+  scale_fill_manual(values = c("#0188ac", "#940034", "#2db25f", "#5c4cfb")) +
+  theme(legend.position = "none", panel.grid = element_blank()) +
+  scale_y_continuous(labels = label_percent()) +
+  labs(x = "Household Size", y = NULL)
+```
+
+We can see some pretty large differences in the state distributions of household sizes. Obviously some states have more purchasers than others, but New Jersey seems to have a lot of purchases by two-member families, while Delaware has a lot of single-member families. When used correctly, categorical variables can be helpful, although it'll be a challenge to use in a model with 53 different possible values (decent amount to one-hot encode successfully).
+
+
+# 3. Models
+
+## 3.1 Linear Regression
+
+![Linear Regression PDP Plot](images_for_final/lin_reg_pdp.png){height="300px"}
+
+![Linear Regression ICE Plot](images_for_final/lin_reg_ice.png){height="300px"}
+
+To see how our model predicts household size, we made Partial Dependence Plots (PDPs) and Individual Conditional Expectation (ICE) plots for our top three features. Since we used a linear model without interaction terms, all the lines are straight.
+
+Baby & Kid Purchases (`pct_kw_baby_kid`): This is our strongest predictor. Going from 0% to 30% baby/kid items pushes the average prediction up from about 2.1 to 3.6 people, since families with kids buy these items regularly.
+
+Total Orders (times_ordered): More orders mean a bigger household. Predictions go up from about 2.35 to 2.8 people as order counts grow, because larger households go through items faster.
+
+Cleaning Supplies (`cat_cleaning_household_supplies_pct`): This has a negative effect– going from 0% to 10% drops the prediction from about 2.51 to 2.18. Single shoppers likely use Amazon mostly for basic household staples, while bigger families spread their orders across many more categories.
+
+The ICE plots show how the prediction changes for three specific shoppers: user 2425 (low: 1.01), user 2009 (median: 2.37), and user 229 (high: 5.13). Because our model is linear, the lines move at the same angle for everyone, just starting higher or lower based on each person's other shopping habits. On the baby/kid plot, User 229 starts around 2.1 (right near median User 2009) when baby/kid purchases are set to 0. Their real prediction only reaches 5.13 because about 60% of their actual orders are baby and kid items. Across the other two plots, User 229 stays high near 5.0 because of those kid purchases, while User 2425 stays near 1.0–1.6 because they rarely order and buy almost no kid items.
+
+**Strengths**: The linear model with AIC selection is easy to interpret and uses strongly family-focused features like baby/kid keywords and order counts.
+
+**Weaknesses**: It assumes strictly straight-line effects without feature interactions, can be skewed by heavy-ordering outliers, and ignores time trends by treating old and recent purchases the same.
+
+**Improvements**: The linear model could be improved by log-transforming skewed counts like `times_ordered` (log1p), adding spline or polynomial terms and key feature interactions (such as order volume by baby/kid share), using Ridge or Lasso regularization instead of stepwise selection, and engineering features for recent purchases and bulk quantities.
+
+{{< pagebreak >}}
+
+## 3.2 KNN
+
+![KNN Scree Plot](images_for_final/knn_scree.png){height="300px"}
+
+K-nearest neighbors predicts household size by averaging the reported household size of the k most similar respondents in the training data. Categorical variables were tuned into 0/1 indicator columns, and every numerical predictors were standardized. Using 5-fold cross-validation stratified by housing size, the lowest CV RMSE 1.0719 was at k = 81. Following the one-standard-error rule, we chose k=41 with CV RMSE 1.0735. 
+
+![KNN Permuation Importance Plot](images_for_final/knn_fi.png){height="300px"}
+
+The permutation importance plots shows that no single variable dominates. The RMSE after shuffling any of the top ten predictors falls between about 1.067 and 1.071, so shuffling any one of them barely hurts the model. The predictions depend on my weak signals. State ranks first, but the partial dependence plot is essentially uniform across all states. The fifty state indicator columns most likely matter because they take up so much of the distance calculations, deciding which respondents count as neighbors over which state truly predicts household size. 
+
+![KNN PDP Plot](images_for_final/knn_pdp.png){height="300px"}
+
+![KNN ICE Plot](images_for_final/knn_ice_all.png){height="300px"}
+
+The most meaningful predictors are purchases in baby/maternity category and the toys/games/costumes category. Their PDPs are near zero where most respondents sit, and they rise steadily. The average prediction goes from about 2.4 to 3.1 as baby/maternity purchases reach about 100 items, which is 20% of orders. It also reaches about 2.8 as toy purchases reach about 350 items, matching our intuition that purchases for children is a strong sign of a larger household. 
+
+![KNN ICE Plot (3 observations)](images_for_final/knn_ice_3.png){height="300px"}
+
+The ICE plots show how the model explains individual predictions. Respondent 1 (Tennessee) and respondent 2 (Michigan) have identical values on all three plotted variables with differing predictions of about 1.85 vs 2.37. That gap comes entirely from other features, including state. Both are very sensitive to baby purchases. Raising respondent 1’s baby/maternity share from about 1.85 to 3.0. Respondent 3 (New Jersey) is a heavy shopper with a predicted household size of about 3.55. Their curves are mostly flat, dipping slightly for baby purchases, since their neighbors are already set by their extreme overall activity. The non-parallel curves indicate that KNN captures some interactions implicitly where the same change in one feature has very different effects depending on where a respondent sits in the feature space All profiles are step-shaped as expected of KNN since predictions only change when a training point is counted or not counted within the 41-neighbor set.
+
+**Strengths**: KNN is a nonparametric model that makes no assumptions about the form of the relationship, capturing nonlinear effects and interactions automatically. It also gives intuitive local explanations where a prediction is the average household size of similar shoppers. 
+
+**Weaknesses**: With k=41, predictions are heavily pulled towards the mean. Across 50 sampled ICE curves, every prediction falls between about 2 and 3.6, so the model cannot identify large households, inflating RMSE. All predictors count equally in the distance, so many noisy or redundant columns dilute informative ones, similar to the curse of dimensionality. Standardizing does not fix heavily skewed counts, so extreme shoppers like respondent 3 end up isolated from everyone else. The prediction is quite slow since every new point must be compared with the whole training set. 
+
+**Improvements**: Few predictors can be used to improve runtime and account for more informative variables. Some log or sqrt transformations can be applied to skewed purchase counts. Weights could also be used to account for variables with varying importance for prediction. 
+
+{{< pagebreak >}}
+
+## 3.3 GAM
+
+![GAM Permutation Importance Plot](images_for_final/gam_fi.png){height="300px"}
+
+The permutation importance plot shows that `mean_total_price`, `times_ordered`, `unique_cat`, and `toys_games_costumes` were the most important variables, ranging from 1.08 to 1.16 RMSE loss. Unlike the KNN importance plot, state was not a strong predictor in the GAM model, possibly because it was a predictor variable that was restricted to a linear association, rather than adding splines like most of the other variables in this model.
+
+![GAM PDP Plot](images_for_final/gam_pdp.png){height="300px"}
+
+![GAM ICE Plot](images_for_final/gam_ice_all.png){height="300px"}
+
+The PDP plot shows that `mean_total_price` appears to have a linear relationship. The greater the total price, the more likely the model predicted a higher household size. Conversely, `time_ordered` and `unique_category` appeared to have a negative linear relationship. This could imply that these relationships were significant in predicting household size in order to offset the other variables that were positively related to the household size, such as `mean_total_price.` Toys, games, and costumes followed a slight increase in prediction as the quantity increased from 0 to 80, then flattened out after 80, implying that `toys_games_costumes` were useful in predicting slight increases in household size.
+
+![GAM ICE Plot (3 observations)](images_for_final/gam_ice_3.png){height="300px"}
+
+The ICE plot follows similarly, as we see that 50 randomly sampled Amazon users are relatively scattered in terms of household size. Out of these 50 randomly selected users, we see one outlier for the `mean_total_price` at about 160 total price but with 2 household members, which was different than what the average is. For the three specific profiles, we see that it is possible for a person who has a greater `mean_total_price` to only have a household size of 1, and for those with a `mean_total_price` of 25 to have a size of 3 or 4. However, with these same observations, we can see that `times_ordered` and `unique_cat` also followed similar patterns of being the inverse of what we would expect. It is also important to note that for these top four predictors, there isn’t a specific range where we see a drastic difference in the predicted household size, other than in the 0 to 80 range in `toys_games_costumes.`
+
+**Strengths**: GAM is a parametric and non-parametric model in the way that it handles the splines and curves. Because GAM automatically fits the splines and tuning is used to adjust the degrees of freedom, it ensures that there is not too much overfitting and will reduce the numerical predictor to a linear predictor if necessary.
+
+**Weaknesses**: This computationally took a very long time to run, since it had to fit 41 different splines across the hyperparameter tuning. This was also without including interaction effects, which, if included, would have taken significantly longer. Because this model does not include the interaction effects, its predictions are not as strong as it would have been.
+
+**Improvements**: Reducing the known splines that are linear to linear predictors would help with the runtime, which could allow for interaction effects to be tested. Additionally, testing the s parameter and potential options and hyperparameter tuning would probably help with distinguishing between more important parameters. 
+
+{{< pagebreak >}}
+
+## 3.4 XGBoost
+
+{{< pagebreak >}}
+
+## 3.5 Model Evaluation
+
+| ID  | Model  | Variables  | Hyperparameters  | CV MSE  | CV RMSE  | Kaggle RMSE  |
+|--------|--------|--------|--------|------|------|------|
+| 1  | Linear Regression   | AIC Selection + some engineered  | Complexity penalty  | 1.0815  | 1.0400  | 1.14966  |
+| 2  | KNN   | all variables in df_train  | K = 41  | 1.1524  | 1.0735  | 1.0899  |
+| 3  | GAM   | all variables in df_train  | `select_features` = `FALSE`, `select_deg_free` = 1.91, Cutoff for rounding = 0.15  | 1.12  | 1.058  | 1.035  |
+| 4  | XGBoost   | [INSERT]  | [INSERT]  | [INSERT]  | [INSERT]  | [INSERT]  |
+
+{{< pagebreak >}}
+
+## 3.6 Final Model
+
+We built four models (linear regression, KNN, GAM, XGBoost) and measured performance with cross-validated RMSE. The boosted tree had the lowest cross-validated error (RMSE = 1.025, MSE = 1.0510, compared with the other models that all had higher errors. Therefore, we chose it as our final model. We tuned the model with grid search over 50 combinations of 7 hyperparameters (tree depth, learning rate, minimum loss reduction, minimum node size, number of trees, mtry), and the final model was chosen based on the lowest CV RMSE. The public leaderboard has RMSE 1.00993 at rank 35 out of 71 teams, which is similar to the CV estimate. This suggests that cross-validation gave a reliable picture of performance on new data without overfitting. An RMSE of about 1 means a typical prediction is off by about one household member. 
+
+**Strengths**: Boosted trees implicitly capture nonlinear relationships and interactions between predictors. This is important because some of the predictors are likely dependent on others, such as purchase category and overall account activity. A linear model cannot do this unless interaction terms are explicitly stated in the equation, and GAM only adds a smooth effect for each predictor separately. KNN is able to capture nonlinear relationships, but it treats every predictor as equally important. XGBoost is able to do feature selection for permutation importance, splitting on informative splits such as baby/maternity and toy purchases. This allows it to ignore noisy variables, such as the 50 state indicator columns. Trees are also scale-invariant, so skewed purchase counts and outliers of heavy shoppers do not require transformation. 
+
+**Weaknesses**: An ensemble of hundreds of trees is hard to interpret, so explaining each prediction requires tools like variable importance and PDP or ICE plots. The accuracy is also limited by the predictors. Purchase history only indirectly reflects household size since one person can buy for a whole family and a large household can split purchases across several accounts. As a result, the model likely pulls predictions towards the average and underpredicts large households. With seven hyperparameters tuned on a random grid of only 50 combinations, the search may not have found the best hyperparameters. 
+
+**Improvements**: Some improvements could be by finding better features from the existing data, improved modeling with ensemble, or collecting additional data. Some more data that would be helpful is more survey questions about income, marital status, and number of people sharing the Amazon account. Census data on average household size by state or ZIP code could also be another helpful variable. Product details about item of purchase as well as pack quantity may also help with predicting household size. 
+
+{{< pagebreak >}}
+
+# 4. AI Usage
+
+- Further preprocessing predictors and permutation importance for KNN model
+
+- AI was used to generate the graphs for the linear model
+
+# 5. Appendix
+
+## 5.1 Team Member Contributions
+
+- Kevin: project EDA, preprocessing, XGBoost model
+- Nikki: project EDA, KNN model, conclusion
+- Jasmine: project EDA, introduction, linear model
+- Lillian: project EDA, preprocessing, GAM model
+
+## 5.2 References
+
+Aguiar, M., & Hurst, E. (2007). Life-Cycle Prices and Production. American Economic Review, 97(5), 1533–1559. https://doi.org/10.1257/aer.97.5.1533
+
+Berke, A., Calacci, D., Mahari, R., Yabe, T., Larson, K., & Pentland, S. (2024). Open e-commerce 1.0, five years of crowdsourced U.S. Amazon purchase histories with user demographics. Scientific Data, 11, 491. https://doi.org/10.1038/s41597-024-03329-6
+
+Berke, A., Mahari, R., Calacci, D., Larson, K., & Pentland, S. (2025). Measuring risks inherent to our digital economies using Amazon purchase histories. arXiv. https://arxiv.org/abs/2502.18774
+
+Faber, B., & Fally, T. (2017). Firm Heterogeneity in Consumption Baskets: Evidence from Home and Store Scanner Data (Working Paper No. 23101). National Bureau of Economic Research. https://doi.org/10.3386/w23101
+
+Wang, P., Guo, J., Lan, Y., Xu, J., & Cheng, X. (2016). Your Cart tells You: Inferring Demographic Attributes from Purchase Data. Proceedings of the Ninth ACM International Conference on Web Search and Data Mining, 173–182. https://doi.org/10.1145/2835776.2835783
