@@ -1,3 +1,14 @@
+---
+title: "lm final"
+author: "Jasmine Tran"
+date: "2026-12-02"
+output: html_document
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+```
+
 ```{r}
 library(tidyverse)
 library(MASS)
@@ -77,6 +88,124 @@ best_aic   <- stepAIC(null_fit, scope = list(lower = null_fit, upper = full_fit)
 # preds
 write_csv(
   tibble(Survey.ResponseID = test_df$Survey.ResponseID, Q.amazon.use.hh.size.num = pmax(1, predict(best_aic, newdata = test_df))),
-  "predictions_aic.csv"
+  "predictions.csv"
 )
 ```
+
+```{r}
+## Model Evaluation & Interpretation (AIC Linear Model)
+library(pdp)
+library(patchwork)
+
+# model evaluation,5 fold cv + hyperparameter tuning
+set.seed(101)
+folds <- sample(rep(1:5, length.out = nrow(train_df)))
+
+# compare penalty hyperparameter k: 2 (AIC), 4, and log(n) (BIC)
+k_grid <- c(2, 4, round(log(nrow(train_df)), 2))
+
+cv_eval <- map_dfr(k_grid, function(k_val) {
+  oof <- numeric(nrow(train_df))
+  for (i in 1:5) {
+    tr <- train_df[folds != i, ]
+    va <- train_df[folds == i, ]
+
+    for (fc in names(tr)[sapply(tr, is.factor)]) {
+      tr[[fc]] <- droplevels(tr[[fc]])
+      mode_lvl <- names(sort(table(tr[[fc]]), decreasing = TRUE))[1]
+      va_chr   <- as.character(va[[fc]])
+      va_chr[!(va_chr %in% levels(tr[[fc]]))] <- mode_lvl
+      va[[fc]] <- factor(va_chr, levels = levels(tr[[fc]]))
+    }
+    
+    f_cols <- setdiff(names(tr)[sapply(tr, function(x) !is.factor(x) || nlevels(x) >= 2)],
+                      c("Survey.ResponseID", "Q.amazon.use.hh.size.num", "split", "dataset"))
+    m_full <- lm(reformulate(f_cols, "Q.amazon.use.hh.size.num"), data = tr)
+    m_null <- lm(Q.amazon.use.hh.size.num ~ 1, data = tr)
+    m_step <- stepAIC(m_null, scope = list(lower = m_null, upper = m_full),
+                      direction = "both", k = k_val, trace = FALSE)
+    oof[folds == i] <- suppressWarnings(predict(m_step, newdata = va))
+  }
+  tibble(
+    Penalty_k = k_val,
+    Label     = ifelse(k_val == 2, "AIC (k = 2)", ifelse(k_val == 4, "Moderate (k = 4)", "BIC (k = log(n))")),
+    CV_MSE    = mean((train_df$Q.amazon.use.hh.size.num - oof)^2),
+    CV_RMSE   = sqrt(CV_MSE)
+  )
+})
+
+print(cv_eval)
+
+# 3 most important predict
+coef_tbl <- as.data.frame(summary(best_aic)$coefficients)
+coef_tbl$term <- rownames(coef_tbl)
+coef_tbl <- coef_tbl |> filter(term != "(Intercept)") |> arrange(desc(abs(`t value`)))
+
+# match dummy coefficient names back to original column names in train_df
+selected_vars <- all.vars(formula(best_aic))[-1]
+top_vars <- unique(unlist(lapply(coef_tbl$term, function(tm) {
+  selected_vars[startsWith(tm, selected_vars)]
+})))[1:min(3, length(selected_vars))]
+
+cat("Top predictors for PDP/ICE:", paste(top_vars, collapse = ", "), "\n")
+
+# 3. pdp and ice
+pred_wrapper <- function(object, newdata) {
+  as.numeric(predict(object, newdata = newdata))
+}
+train_preds <- pred_wrapper(best_aic, train_df)
+example_ids <- c(
+  which.min(train_preds),
+  which.min(abs(train_preds - median(train_preds))),
+  which.max(train_preds)
+)
+
+for (v in top_vars) {
+  ice_df <- partial(
+    best_aic,
+    pred.var = v,
+    train    = train_df,
+    pred.fun = pred_wrapper,
+    ice      = TRUE,
+    center   = FALSE
+  )
+  
+  pdp_df <- ice_df |>
+    group_by(.data[[v]]) |>
+    summarise(yhat = mean(yhat), .groups = "drop")
+  
+  ex_ice <- ice_df |> filter(yhat.id %in% example_ids)
+  
+  if (is.numeric(train_df[[v]])) {
+    p <- ggplot() +
+      geom_line(data = ice_df, aes(x = .data[[v]], y = yhat, group = yhat.id),
+                alpha = 0.08, color = "gray60") +
+      geom_line(data = ex_ice, aes(x = .data[[v]], y = yhat, color = factor(yhat.id)),
+                linewidth = 1) +
+      geom_line(data = pdp_df, aes(x = .data[[v]], y = yhat),
+                color = "black", linewidth = 1.3, linetype = "dashed") +
+      labs(
+        title    = paste("PDP & ICE:", v),
+        subtitle = "Dashed black = PDP average | Colored = 3 individual ICE curves (low/med/high)",
+        x = v, y = "Predicted Household Size", color = "User Row ID"
+      ) +
+      theme_minimal()
+  } else {
+    p <- ggplot() +
+      geom_line(data = ex_ice, aes(x = .data[[v]], y = yhat, group = yhat.id, color = factor(yhat.id)),
+                linewidth = 1) +
+      geom_point(data = pdp_df, aes(x = .data[[v]], y = yhat),
+                 color = "black", size = 3.5) +
+      labs(
+        title    = paste("PDP & ICE:", v),
+        subtitle = "Black dots = PDP average | Colored lines = 3 individual ICE profiles",
+        x = v, y = "Predicted Household Size", color = "User Row ID"
+      ) +
+      theme_minimal() +
+      theme(axis.text.x = element_text(angle = 25, hjust = 1))
+  }
+  print(p)
+}
+```
+
+
