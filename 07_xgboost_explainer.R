@@ -54,9 +54,7 @@ viz_1 <- kb_ggplot_imp(
   ) +
   theme(
     plot.title = element_text(size = 22),
-    plot.title.position = "plot",
-    plot.caption = element_text(vjust = 9),
-    plot.margin = unit(c(5.5, 5.5, -12, 5.5), "pt")
+    plot.title.position = "plot"
   ) +
   canvas(10, 8)
 

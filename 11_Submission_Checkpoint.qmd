@@ -27,11 +27,9 @@ Skipping this for now!
 
 Metrics were cross-validated MSE and RMSE and then we also had access to the public leaderboard RMSE.
 
-+-------------------+---------------------+----------------------+-------------------------+--------------------------+
 | Model Indentifier | Cross-validated MSE | Cross-validated RMSE | Public Leaderboard RMSE | Private Leaderboard RMSE |
-+===================+=====================+======================+=========================+==========================+
-| xgb               | 1.051               | 1.025                | 1.01                    | ?                        |
-+-------------------+---------------------+----------------------+-------------------------+--------------------------+
+|----|----|----|----|----|
+| xgb | 1.051 | 1.025 | 1.01 | ? |
 
 ```{r}
 #| echo: false

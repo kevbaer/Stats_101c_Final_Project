@@ -56,3 +56,4 @@ src/*.dll
 /data
 sample_sol.csv
 survey_train_test.csv
+amazon-purchases.csv
