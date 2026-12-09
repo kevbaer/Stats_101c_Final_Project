@@ -402,27 +402,27 @@ Note that a discussion of strengths and weaknesses for the boosted tree model oc
 
 ## 3.5 Model Evaluation
 
-+-------------------+---------------------------------+-------------------------------------+--------+---------+----------------+
-| Model             | Variables                       | Hyperparameters                     | CV MSE | CV RMSE | Kaggle RMSE    |
-+===================+=================================+=====================================+========+=========+================+
-| Linear Regression | AIC Selection + some engineered | Complexity penalty                  | 1.0815 | 1.0400  | 1.14966        |
-+-------------------+---------------------------------+-------------------------------------+--------+---------+----------------+
-| KNN               | all variables in df_train       | K = 41                              | 1.1524 | 1.0735  | 1.0899         |
-+-------------------+---------------------------------+-------------------------------------+--------+---------+----------------+
-| GAM               | all variables in df_train       | `select_features` = `FALSE`,        | 1.12   | 1.058   | 1.035          |
-|                   |                                 |                                     |        |         |                |
-|                   |                                 | `select_deg_free` = 1.91,           |        |         |                |
-|                   |                                 |                                     |        |         |                |
-|                   |                                 | Cutoff for rounding = 0.15          |        |         |                |
-+-------------------+---------------------------------+-------------------------------------+--------+---------+----------------+
-| XGBoost           | all variables in df_train       | `mtry` = 24, `trees` = 1388,        | 1.051  | 1.025   | 1.010          |
-|                   |                                 |                                     |        |         |                |
-|                   |                                 | `min_n` = 13, `learn_rate` = 0.002, |        |         |                |
-|                   |                                 |                                     |        |         |                |
-|                   |                                 | `loss_reduction` = 0.083,           |        |         |                |
-|                   |                                 |                                     |        |         |                |
-|                   |                                 | `sample_size` = 0.622               |        |         |                |
-+-------------------+---------------------------------+-------------------------------------+--------+---------+----------------+
++-------------------+---------------------------------+-------------------------------------+----------+----------+-------------+
+| Model             | Variables                       | Hyperparameters                     | CV MSE   | CV RMSE  | Kaggle RMSE |
++===================+=================================+=====================================+==========+==========+=============+
+| Linear Regression | AIC Selection + some engineered | Complexity penalty                  | 1.0815   | 1.0400   | 1.14966     |
++-------------------+---------------------------------+-------------------------------------+----------+----------+-------------+
+| KNN               | all variables in df_train       | K = 41                              | 1.1524   | 1.0735   | 1.0899      |
++-------------------+---------------------------------+-------------------------------------+----------+----------+-------------+
+| GAM               | all variables in df_train       | `select_features` = `FALSE`,        | 1.12     | 1.058    | 1.035       |
+|                   |                                 |                                     |          |          |             |
+|                   |                                 | `select_deg_free` = 1.91,           |          |          |             |
+|                   |                                 |                                     |          |          |             |
+|                   |                                 | Cutoff for rounding = 0.15          |          |          |             |
++-------------------+---------------------------------+-------------------------------------+----------+----------+-------------+
+| XGBoost           | all variables in df_train       | `mtry` = 24, `trees` = 1388,        | 1.051    | 1.025    | 1.010       |
+|                   |                                 |                                     |          |          |             |
+|                   |                                 | `min_n` = 13, `learn_rate` = 0.002, |          |          |             |
+|                   |                                 |                                     |          |          |             |
+|                   |                                 | `loss_reduction` = 0.083,           |          |          |             |
+|                   |                                 |                                     |          |          |             |
+|                   |                                 | `sample_size` = 0.622               |          |          |             |
++-------------------+---------------------------------+-------------------------------------+----------+----------+-------------+
 
 ```{r}
 #| echo: false
@@ -508,14 +508,18 @@ We built four models (linear regression, KNN, GAM, XGBoost) and measured perform
 
 # 5. Appendix
 
-## 5.1 Team Member Contributions
+## 5.1 GitHub Repository
+
+All code is available at <https://github.com/kevbaer/Stats_101c_Final_Project>
+
+## 5.2 Team Member Contributions
 
 -   Kevin: project EDA, preprocessing, XGBoost model
 -   Nikki: project EDA, KNN model, conclusion
 -   Jasmine: project EDA, introduction, linear model
 -   Lillian: project EDA, preprocessing, GAM model
 
-## 5.2 References
+## 5.3 References
 
 Aguiar, M., & Hurst, E. (2007). Life-Cycle Prices and Production. American Economic Review, 97(5), 1533–1559. https://doi.org/10.1257/aer.97.5.1533
 
