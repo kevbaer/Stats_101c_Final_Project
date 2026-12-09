@@ -24,31 +24,7 @@ E-commerce platforms typically collect basic information at sign up,such as gend
 
 # 2. Data
 
-## 2.1 Preprocessing
-
-All variables other than gender and state were NA values in the test subset in the `survey_train_test` file and were therefore removed since they provide no useful information in predicting the test dataset.
-
-The preprocessing of variables was primarily motivated by transformations of four existing variables in the `amazon-purchases` file, specifically `Order Date`, `Purchase Price Per Unit`, `Quantity`, and `Category.` There were too many unique and diverse responses in `Title` (and therefore `ASIN/ISBN (Product Code)`), so we decided to exclude those from the dataset. `Shipping Address` was 99% the same as the household state in the `survey_train_test`, so it was not significant enough to differentiate between these two metrics. As a result, household `state` was used.
-
-All preprocessing of variables were grouped by `Survey ResponseID`. This preprocessing allowed us to get aggregations of metrics per person, which is then able to be joined with the `survey_train_test` file.
-
-`Order Date`: The number of days in between the most recent order date and the very first order date was calculated in order to see if the length of time of Amazon purchase history would be useful in determining household size.
-
-`Purchase Price Per Unit`: Median, mean, and range of this metric was calculated.
-
-`Quantity`: Total quantity, average quantity, max quantity for a single order, upper quartile quantity, and upper decile quantity was calculated to get the upper distribution of this metric.
-
-`Category`: Categories were placed into larger categories, reducing the unique number of categories from about 1872 to 26. This was because the different categories that a person orders from could be indicative of the spread of taste in different households. After this reduction, the number of unique categories and the proportion of orders from the top category were also calculated.
-
-`Total Price` was calculated by multiplying the `Quantity` ordered and the Purchase Price Per Unit. Summary statistics, quantiles, and deciles of `Total Price` were also calculated.
-
-The total number of times that a person ordered was also calculated.
-
-The average number of days between orders was calculated by dividing the date range by the total number of times a person ordered.
-
-Since KNN is based on Euclidean distances between respondents, every predicture must be numeric and on the same scale. `Gender` and `state` were converted to binary indicator columns with step_novel added so a level that first appears in the test data doesn’t cause an error. Predictors that never vary were removed, and missing numeric values were filled with the training median. Finally, every numeric predictor was z-score standardized so large-scale variables would not dominate the distance calculation.
-
-## 2.2 EDA
+## 2.1 EDA
 
 ```{r}
 amazon <- read_csv("amazon-purchases.csv") |> 
@@ -301,6 +277,30 @@ amazon |>
 ```
 
 We can see some pretty large differences in the state distributions of household sizes. Obviously some states have more purchasers than others, but New Jersey seems to have a lot of purchases by two-member families, while Delaware has a lot of single-member families. When used correctly, categorical variables can be helpful, although it'll be a challenge to use in a model with 53 different possible values (decent amount to one-hot encode successfully).
+
+## 2.2 Preprocessing
+
+All variables other than gender and state were NA values in the test subset in the `survey_train_test` file and were therefore removed since they provide no useful information in predicting the test dataset.
+
+The preprocessing of variables was primarily motivated by transformations of four existing variables in the `amazon-purchases` file, specifically `Order Date`, `Purchase Price Per Unit`, `Quantity`, and `Category.` There were too many unique and diverse responses in `Title` (and therefore `ASIN/ISBN (Product Code)`), so we decided to exclude those from the dataset. `Shipping Address` was 99% the same as the household state in the `survey_train_test`, so it was not significant enough to differentiate between these two metrics. As a result, household `state` was used.
+
+All preprocessing of variables were grouped by `Survey ResponseID`. This preprocessing allowed us to get aggregations of metrics per person, which is then able to be joined with the `survey_train_test` file.
+
+`Order Date`: The number of days in between the most recent order date and the very first order date was calculated in order to see if the length of time of Amazon purchase history would be useful in determining household size.
+
+`Purchase Price Per Unit`: Median, mean, and range of this metric was calculated.
+
+`Quantity`: Total quantity, average quantity, max quantity for a single order, upper quartile quantity, and upper decile quantity was calculated to get the upper distribution of this metric.
+
+`Category`: Categories were placed into larger categories, reducing the unique number of categories from about 1872 to 26. This was because the different categories that a person orders from could be indicative of the spread of taste in different households. After this reduction, the number of unique categories and the proportion of orders from the top category were also calculated.
+
+`Total Price` was calculated by multiplying the `Quantity` ordered and the Purchase Price Per Unit. Summary statistics, quantiles, and deciles of `Total Price` were also calculated.
+
+The total number of times that a person ordered was also calculated.
+
+The average number of days between orders was calculated by dividing the date range by the total number of times a person ordered.
+
+Since KNN is based on Euclidean distances between respondents, every predicture must be numeric and on the same scale. `Gender` and `state` were converted to binary indicator columns with step_novel added so a level that first appears in the test data doesn’t cause an error. Predictors that never vary were removed, and missing numeric values were filled with the training median. Finally, every numeric predictor was z-score standardized so large-scale variables would not dominate the distance calculation.
 
 # 3. Models
 
